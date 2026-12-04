@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Gateway</title><link rel="stylesheet" href="/style.css"></head>
+<body><main class="panel">
+  <h1>AI помощник</h1>
+  <section id="gate"><p>Введите приглашённый ключ доступа.</p><form id="login"><input name="key" type="password" placeholder="Ключ доступа" required><button>Войти</button></form></section>
+  <section id="chat" hidden><div class="top"><span>Доступ открыт</span><button id="logout" class="secondary">Выйти</button></div><form id="ask"><textarea name="prompt" maxlength="6000" placeholder="Напишите запрос..." required></textarea><button>Отправить</button></form><p id="status"></p><pre id="answer"></pre></section>
+</main><script src="/app.js"></script></body></html>
