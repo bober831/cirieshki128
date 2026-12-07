@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { initStore, findAdmin, findKey, listKeys, addKey, deleteKey } from "./store.js";
 import { ensureAdmin, requireUser, requireAdmin } from "./auth.js";
 import { answerWithConsensus } from "./ai.js";
+import communityRouter from "./community.js";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(SERVER_DIR, "../public");
@@ -22,7 +23,7 @@ const ADMIN_FILE = path.join(PUBLIC_DIR, "admin.html");
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) {
   throw new Error("SESSION_SECRET обязателен и должен содержать минимум 16 символов");
 }
-if (!existsSync(INDEX_FILE) || !existsSync(ADMIN_FILE)) throw new Error(`Не найдена папка public: ${PUBLIC_DIR}`);
+if (!existsSync(INDEX_FILE) || !existsSync(ADMIN_FILE)) throw new Error("Не найдена папка public: " + PUBLIC_DIR);
 
 const app = express();
 app.set("trust proxy", 1);
@@ -33,6 +34,7 @@ app.use(session({
   cookie: { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 7 * 86400000 }
 }));
 app.use(express.static(PUBLIC_DIR, { index: false, maxAge: "1h" }));
+app.use("/api", communityRouter);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -44,14 +46,13 @@ const upload = multer({
 });
 const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
 const aiLimit = rateLimit({ windowMs: 60 * 1000, limit: 4, standardHeaders: true, legacyHeaders: false });
-function saveSession(req) {
-  return new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
-}
+function saveSession(req) { return new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve())); }
+
 app.get("/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/me", (req, res) => res.json({ authenticated: !!req.session.user, admin: !!req.session.user?.admin }));
 app.post("/api/login", loginLimit, async (req, res, next) => {
   try {
-    const key = String(req.body?.key ?? "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+    const key = String(req.body?.key ?? "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim().toUpperCase();
     if (!key || key.length > 200) return res.status(400).json({ error: "Введите корректный ключ доступа" });
     const found = findKey(key);
     if (!found) return res.status(401).json({ error: "Ключ не найден или удалён" });
@@ -80,8 +81,10 @@ app.post("/api/logout", (req, res) => req.session.destroy(err => {
 app.get("/api/keys", requireUser, requireAdmin, (_req, res) => res.json(listKeys()));
 app.post("/api/keys", requireUser, requireAdmin, async (req, res, next) => {
   try {
-    const label = String(req.body?.label || "Приглашение").trim().slice(0, 80) || "Приглашение";
-    const key = crypto.randomBytes(24).toString("base64url");
+    const label = String(req.body?.label || "Участник").trim().slice(0, 60) || "Участник";
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let key;
+    do { key = Array.from({ length: 8 }, () => alphabet[crypto.randomInt(0, alphabet.length)]).join(""); } while (findKey(key));
     await addKey(label, key); res.json({ key, label });
   } catch (e) { next(e); }
 });
@@ -89,25 +92,22 @@ app.delete("/api/keys/:id", requireUser, requireAdmin, async (req, res, next) =>
   try { await deleteKey(req.params.id); res.json({ ok: true }); } catch (e) { next(e); }
 });
 
-// Поток статусов: браузер получает каждый этап сразу, а не только после завершения всех моделей.
 app.post("/api/chat", requireUser, aiLimit, upload.array("files", 50), async (req, res) => {
   const prompt = String(req.body?.prompt || "").trim();
   const files = req.files || [];
   if (!prompt && !files.length) return res.status(400).json({ error: "Добавьте текст или файлы" });
   if (prompt.length > 6000) return res.status(400).json({ error: "Запрос максимум 6000 символов" });
   if (files.reduce((sum, f) => sum + f.size, 0) > 20 * 1024 * 1024) return res.status(413).json({ error: "Общий размер файлов не должен превышать 20 МБ" });
-
   res.status(200);
   res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
   res.flushHeaders();
-  const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  const send = (event, data) => { if (!res.writableEnded) res.write("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n"); };
   try {
     send("progress", { type: "start", message: "Запрос принят. Подготавливаю модели…" });
     const result = await answerWithConsensus(prompt || "Проанализируй приложенные файлы.", files, item => send("progress", item));
     send("result", result);
   } catch (error) {
-    console.error("AI error:", error);
-    send("failure", { error: error.message || "Ошибка AI-провайдера" });
+    console.error("AI error:", error); send("failure", { error: error.message || "Ошибка AI-провайдера" });
   } finally { if (!res.writableEnded) res.end(); }
 });
 
@@ -125,4 +125,4 @@ app.use((error, _req, res, _next) => {
 await initStore();
 await ensureAdmin();
 const port = Number(process.env.PORT || 3000);
-app.listen(port, "0.0.0.0", () => console.log(`Server listening on ${port}`));
+app.listen(port, "0.0.0.0", () => console.log("Server listening on " + port));
