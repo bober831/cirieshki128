@@ -89,14 +89,17 @@
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",ready,{once:true});
   else ready();
 
-  document.addEventListener("keydown",(event)=>{
+  // Capture the shortcut before application handlers can consume the key event.
+  window.addEventListener("keydown",(event)=>{
     const target=event.target;
     const typing=target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-    if(!typing && !event.ctrlKey && !event.altKey && !event.metaKey && (["q","ц"].includes(String(event.key).toLowerCase()) || event.code==="KeyQ")){
+    const pressedQ = event.code === "KeyQ" || ["q","Q","ц","Ц"].includes(event.key);
+    if(!typing && pressedQ && !event.ctrlKey && !event.altKey && !event.metaKey){
       event.preventDefault();
+      event.stopImmediatePropagation();
       lock();
     }
-  });
+  },true);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible") lock();});
   window.addEventListener("blur",lock);
   window.addEventListener("pagehide",lock);
