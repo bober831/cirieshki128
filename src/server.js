@@ -26,7 +26,7 @@ if (!existsSync(INDEX_FILE) || !existsSync(ADMIN_FILE)) throw new Error("Не н
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(helmet({ crossOriginEmbedderPolicy: false }));
+app.use(helmet({ crossOriginEmbedderPolicy: false, contentSecurityPolicy: { directives: { styleSrc: ["'self'", "'unsafe-inline'"] } } }));
 app.use(express.json({ limit: "1mb" }));
 const persistentSessions = new PersistentSessionStore();
 await persistentSessions.init();
