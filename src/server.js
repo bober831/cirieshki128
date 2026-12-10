@@ -20,7 +20,7 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(SERVER_DIR, "../public");
 const INDEX_FILE = path.join(PUBLIC_DIR, "index.html");
 const ADMIN_FILE = path.join(PUBLIC_DIR, "admin.html");
-if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) throw new Error("SESSION_SECRET обязателен и должен содержать минимум 32 символа");
+if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) throw new Error("SESSION_SECRET обязателен и должен содержать минимум 16 символов");
 if (!existsSync(INDEX_FILE) || !existsSync(ADMIN_FILE)) throw new Error("Не найдена папка public: " + PUBLIC_DIR);
 
 const app = express();
