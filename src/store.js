@@ -62,9 +62,10 @@ export function findKey(value) {
   const key = String(value ?? "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   if (!key) return undefined;
   const keyHash = digest(key);
+  const oldHash = legacyDigest(key);
   return state.keys.find(item => {
-    if (typeof item.hash === "string") return item.hash === keyHash;
-    if (typeof item.key_hash === "string") return item.key_hash === keyHash;
+    if (typeof item.hash === "string") return item.hash === keyHash || item.hash === oldHash;
+    if (typeof item.key_hash === "string") return item.key_hash === keyHash || item.key_hash === oldHash;
     if (typeof item.key === "string") return item.key === key;
     return false;
   });
