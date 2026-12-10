@@ -89,17 +89,18 @@
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",ready,{once:true});
   else ready();
 
-  // Capture the shortcut before application handlers can consume the key event.
-  window.addEventListener("keydown",(event)=>{
-    const target=event.target;
-    const typing=target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+  // Global shortcut: physical Q key (Q on English layout, Ц on Russian).
+  // It intentionally works even when the chat input has focus.
+  function handlePrivacyShortcut(event){
     const pressedQ = event.code === "KeyQ" || ["q","Q","ц","Ц"].includes(event.key);
-    if(!typing && pressedQ && !event.ctrlKey && !event.altKey && !event.metaKey){
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      lock();
-    }
-  },true);
+    if(!pressedQ || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    event.stopPropagation();
+    lock();
+  }
+  window.addEventListener("keydown", handlePrivacyShortcut, true);
+  document.addEventListener("keydown", handlePrivacyShortcut, true);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible") lock();});
   window.addEventListener("blur",lock);
   window.addEventListener("pagehide",lock);
