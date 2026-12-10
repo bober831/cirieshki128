@@ -5,11 +5,15 @@ import { fileURLToPath } from "node:url";
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(MODULE_DIR, "..");
-const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(PROJECT_DIR, "data");
+export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(PROJECT_DIR, "data");
 const STORE_FILE = path.join(DATA_DIR, "store.json");
-let state = { admins: [], keys: [] };
+let state = { admins: [], keys: [], settings: { maintenance: false } };
 let writeQueue = Promise.resolve();
-const normalizeState = value => ({ admins: Array.isArray(value?.admins) ? value.admins : [], keys: Array.isArray(value?.keys) ? value.keys : [] });
+const normalizeState = value => ({
+  admins: Array.isArray(value?.admins) ? value.admins : [],
+  keys: Array.isArray(value?.keys) ? value.keys : [],
+  settings: { ...(value?.settings && typeof value.settings === "object" ? value.settings : {}), maintenance: value?.settings?.maintenance === true }
+});
 
 async function persist() {
   await fs.mkdir(DATA_DIR, { recursive: true });
@@ -35,7 +39,7 @@ export async function initStore() {
   const existing = await readExistingStore();
   if (existing) { state = existing.data; if (existing.source !== STORE_FILE) await persist(); }
   else { state = normalizeState({}); await persist(); }
-  console.log("Invite-key storage initialized: " + STORE_FILE);
+  console.log("Persistent storage initialized: " + STORE_FILE);
 }
 export const digest = value => crypto.createHash("sha256").update(String(value)).digest("hex");
 export function findAdmin(email) {
@@ -74,3 +78,7 @@ export async function addKey(label, key) {
   return item;
 }
 export function deleteKey(id) { return enqueueWrite(() => { state.keys = state.keys.filter(item => String(item.id) !== String(id)); }); }
+export function isMaintenanceEnabled() { return state.settings.maintenance === true; }
+export function setMaintenanceEnabled(enabled) {
+  return enqueueWrite(() => { state.settings.maintenance = enabled === true; });
+}
