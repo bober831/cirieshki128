@@ -5,7 +5,7 @@
   if (window.__echoPrivacyLockInstalled) return;
   window.__echoPrivacyLockInstalled = true;
 
-  let overlay, toggle;
+  let overlay, toggle, hint;
 
   const css = document.createElement("style");
   css.textContent = `
@@ -18,18 +18,23 @@
     #echo-privacy-unlock{border:0;border-radius:12px;padding:12px 20px;background:#dce9ff;color:#142238;font:700 15px system-ui;cursor:pointer}
     body.echo-privacy-locked>:not(#echo-privacy-overlay):not(#echo-privacy-toggle){filter:blur(18px)!important;pointer-events:none!important;user-select:none!important}
     #echo-privacy-toggle:focus-visible,#echo-privacy-unlock:focus-visible{outline:3px solid #91baff;outline-offset:3px}
+    #echo-privacy-hint{position:fixed;right:20px;bottom:4px;z-index:2147482999;color:#aebbd0;font:11px/1.2 system-ui;pointer-events:none;text-shadow:0 1px 3px #000}
     @media(max-width:600px){#echo-privacy-toggle{right:12px;bottom:12px;padding:10px 13px}}
   `;
   document.head.append(css);
 
   function createUI(){
-    if(toggle && overlay) return;
+    if(toggle && overlay && hint) return;
     toggle=document.createElement("button");
     toggle.id="echo-privacy-toggle";
     toggle.type="button";
     toggle.textContent="🔒 Скрыть экран";
     toggle.setAttribute("aria-label","Скрыть содержимое сайта");
     toggle.addEventListener("click",lock);
+
+    hint=document.createElement("div");
+    hint.id="echo-privacy-hint";
+    hint.textContent="Нажмите Ц / Q, чтобы скрыть экран";
 
     overlay=document.createElement("section");
     overlay.id="echo-privacy-overlay";
@@ -51,7 +56,7 @@
     reveal.addEventListener("click",unlock);
     card.append(title,description,reveal);
     overlay.append(card);
-    document.body.append(toggle,overlay);
+    document.body.append(toggle,hint,overlay);
   }
 
   function lock(){
@@ -84,6 +89,14 @@
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",ready,{once:true});
   else ready();
 
+  document.addEventListener("keydown",(event)=>{
+    const target=event.target;
+    const typing=target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+    if(!typing && !event.ctrlKey && !event.altKey && !event.metaKey && (["q","ц"].includes(String(event.key).toLowerCase()) || event.code==="KeyQ")){
+      event.preventDefault();
+      lock();
+    }
+  });
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible") lock();});
   window.addEventListener("blur",lock);
   window.addEventListener("pagehide",lock);
