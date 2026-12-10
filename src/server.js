@@ -10,8 +10,9 @@ import path from "node:path";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { initStore, findAdmin, findKey, listKeys, addKey, deleteKey } from "./store.js";
+import { initStore, findAdmin, findKey, listKeys, addKey, deleteKey, isMaintenanceEnabled, setMaintenanceEnabled } from "./store.js";
 import { ensureAdmin, requireUser, requireAdmin } from "./auth.js";
+import { PersistentSessionStore } from "./session-store.js";
 import { answerWithConsensus } from "./ai.js";
 import communityRouter from "./community.js";
 
@@ -19,23 +20,41 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(SERVER_DIR, "../public");
 const INDEX_FILE = path.join(PUBLIC_DIR, "index.html");
 const ADMIN_FILE = path.join(PUBLIC_DIR, "admin.html");
-
-if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) {
-  throw new Error("SESSION_SECRET обязателен и должен содержать минимум 16 символов");
-}
+if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) throw new Error("SESSION_SECRET обязателен и должен содержать минимум 32 символа");
 if (!existsSync(INDEX_FILE) || !existsSync(ADMIN_FILE)) throw new Error("Не найдена папка public: " + PUBLIC_DIR);
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({ crossOriginEmbedderPolicy: false }));
 app.use(express.json({ limit: "1mb" }));
+const persistentSessions = new PersistentSessionStore();
+await persistentSessions.init();
 app.use(session({
-  name: "ai_gateway_sid", secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false,
-  cookie: { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 7 * 86400000 }
+  name: "echo_sid", secret: process.env.SESSION_SECRET, store: persistentSessions,
+  resave: false, saveUninitialized: false, rolling: true,
+  cookie: { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", maxAge: 7 * 86400000, path: "/" }
 }));
+
+app.use((req, res, next) => {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
+  const origin = req.get("origin");
+  if (origin && origin !== `${req.protocol}://${req.get("host")}`) return res.status(403).json({ error: "Запрос отклонён политикой безопасности" });
+  next();
+});
+
+app.use((req, res, next) => {
+  if (!isMaintenanceEnabled()) return next();
+  const allowed = req.path === "/admin" || req.path === "/admin.js" || req.path === "/style.css" ||
+    req.path === "/api/admin/login" || req.path === "/api/maintenance/status" ||
+    req.path === "/api/maintenance/unlock" || req.path === "/api/maintenance/lock" || req.path === "/health";
+  if (allowed) return next();
+  if (req.path.startsWith("/api/")) return res.status(503).json({ error: "Сайт временно закрыт администратором. Для восстановления требуется вход администратора." });
+  res.status(503).type("html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Echo AI — временно закрыт</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#10151d;color:#d9e0e8;font:16px system-ui"><main style="max-width:480px;padding:32px;text-align:center"><h1>Сайт временно закрыт</h1><p>Доступ приостановлен администратором. Для восстановления требуется подтверждение администратора.</p><a style="color:#9dbcf2" href="/admin">Вход администратора</a></main></body></html>`);
+});
+
 app.use(express.static(PUBLIC_DIR, { index: false, maxAge: "1h" }));
 app.use("/api", communityRouter);
-
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { files: 50, fileSize: 5 * 1024 * 1024, fieldSize: 6000, fields: 5 },
@@ -44,11 +63,11 @@ const upload = multer({
     cb(ok ? null : new Error("Поддерживаются только JPG, PNG, WEBP, GIF, TXT и MD"), ok);
   }
 });
-const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
+const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: true, legacyHeaders: false });
 const aiLimit = rateLimit({ windowMs: 60 * 1000, limit: 4, standardHeaders: true, legacyHeaders: false });
-function saveSession(req) { return new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve())); }
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
+app.get("/api/maintenance/status", (_req, res) => res.json({ maintenance: isMaintenanceEnabled() }));
 app.get("/api/me", (req, res) => res.json({ authenticated: !!req.session.user, admin: !!req.session.user?.admin }));
 app.post("/api/login", loginLimit, async (req, res, next) => {
   try {
@@ -56,8 +75,11 @@ app.post("/api/login", loginLimit, async (req, res, next) => {
     if (!key || key.length > 200) return res.status(400).json({ error: "Введите корректный ключ доступа" });
     const found = findKey(key);
     if (!found) return res.status(401).json({ error: "Ключ не найден или удалён" });
-    req.session.user = { admin: false, inviteId: found.id };
-    await saveSession(req); res.json({ ok: true });
+    req.session.regenerate(err => {
+      if (err) return next(err);
+      req.session.user = { admin: false, inviteId: found.id };
+      req.session.save(saveError => saveError ? next(saveError) : res.json({ ok: true }));
+    });
   } catch (e) { next(e); }
 });
 app.post("/api/admin/login", loginLimit, async (req, res, next) => {
@@ -68,14 +90,20 @@ app.post("/api/admin/login", loginLimit, async (req, res, next) => {
     if (!admin || !(await bcrypt.compare(password, admin.password_hash))) return res.status(401).json({ error: "Неверный email или пароль" });
     req.session.regenerate(err => {
       if (err) return next(err);
-      req.session.user = { admin: true, adminId: admin.id };
+      req.session.user = { admin: true, adminId: admin.id, authenticatedAt: Date.now() };
       req.session.save(saveError => saveError ? next(saveError) : res.json({ ok: true }));
     });
   } catch (e) { next(e); }
 });
+app.post("/api/maintenance/lock", requireUser, requireAdmin, async (_req, res, next) => {
+  try { await setMaintenanceEnabled(true); res.json({ ok: true, maintenance: true }); } catch (e) { next(e); }
+});
+app.post("/api/maintenance/unlock", requireUser, requireAdmin, async (_req, res, next) => {
+  try { await setMaintenanceEnabled(false); res.json({ ok: true, maintenance: false }); } catch (e) { next(e); }
+});
 app.post("/api/logout", (req, res) => req.session.destroy(err => {
   if (err) return res.status(500).json({ error: "Не удалось завершить сессию" });
-  res.clearCookie("ai_gateway_sid", { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+  res.clearCookie("echo_sid", { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/" });
   res.json({ ok: true });
 }));
 app.get("/api/keys", requireUser, requireAdmin, (_req, res) => res.json(listKeys()));
@@ -91,7 +119,6 @@ app.post("/api/keys", requireUser, requireAdmin, async (req, res, next) => {
 app.delete("/api/keys/:id", requireUser, requireAdmin, async (req, res, next) => {
   try { await deleteKey(req.params.id); res.json({ ok: true }); } catch (e) { next(e); }
 });
-
 app.post("/api/chat", requireUser, aiLimit, upload.array("files", 50), async (req, res) => {
   const prompt = String(req.body?.prompt || "").trim();
   const files = req.files || [];
@@ -107,10 +134,9 @@ app.post("/api/chat", requireUser, aiLimit, upload.array("files", 50), async (re
     const result = await answerWithConsensus(prompt || "Проанализируй приложенные файлы.", files, item => send("progress", item));
     send("result", result);
   } catch (error) {
-    console.error("AI error:", error); send("failure", { error: error.message || "Ошибка AI-провайдера" });
+    console.error("AI error:", error); send("failure", { error: "Не удалось обработать запрос. Проверьте доступность AI-провайдера." });
   } finally { if (!res.writableEnded) res.end(); }
 });
-
 app.get("/admin", (_req, res) => res.sendFile(ADMIN_FILE));
 app.get("/", (_req, res) => res.sendFile(INDEX_FILE));
 app.use((_req, res) => res.status(404).json({ error: "Страница или API-маршрут не найдены" }));
