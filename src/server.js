@@ -33,7 +33,7 @@ await persistentSessions.init();
 app.use(session({
   name: "echo_sid", secret: process.env.SESSION_SECRET, store: persistentSessions,
   resave: false, saveUninitialized: false, rolling: true,
-  cookie: { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", maxAge: 7 * 86400000, path: "/" }
+  cookie: { httpOnly: true, secure: "auto", sameSite: "strict", maxAge: 7 * 86400000, path: "/" }
 }));
 
 app.use((req, res, next) => {
@@ -103,7 +103,7 @@ app.post("/api/maintenance/unlock", requireUser, requireAdmin, async (_req, res,
 });
 app.post("/api/logout", (req, res) => req.session.destroy(err => {
   if (err) return res.status(500).json({ error: "Не удалось завершить сессию" });
-  res.clearCookie("echo_sid", { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/" });
+  res.clearCookie("echo_sid", { httpOnly: true, sameSite: "strict", secure: req.secure, path: "/" });
   res.json({ ok: true });
 }));
 app.get("/api/keys", requireUser, requireAdmin, (_req, res) => res.json(listKeys()));
