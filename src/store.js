@@ -41,7 +41,8 @@ export async function initStore() {
   else { state = normalizeState({}); await persist(); }
   console.log("Persistent storage initialized: " + STORE_FILE);
 }
-export const digest = value => crypto.createHash("sha256").update(String(value)).digest("hex");
+export const digest = value => crypto.createHmac("sha256", process.env.KEY_PEPPER || process.env.SESSION_SECRET).update(String(value)).digest("hex");
+const legacyDigest = value => crypto.createHash("sha256").update(String(value)).digest("hex");
 export function findAdmin(email) {
   const normalizedEmail = String(email || "").trim().toLowerCase();
   return state.admins.find(item => String(item.email || "").trim().toLowerCase() === normalizedEmail);
