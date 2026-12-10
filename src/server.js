@@ -46,7 +46,7 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (!isMaintenanceEnabled()) return next();
   const allowed = req.path === "/admin" || req.path === "/admin.js" || req.path === "/style.css" ||
-    req.path === "/api/admin/login" || req.path === "/api/maintenance/status" ||
+    req.path === "/api/admin/login" || req.path === "/api/me" || req.path === "/api/logout" || req.path === "/api/keys" || req.path.startsWith("/api/keys/") || req.path === "/api/maintenance/status" ||
     req.path === "/api/maintenance/unlock" || req.path === "/api/maintenance/lock" || req.path === "/health";
   if (allowed) return next();
   if (req.path.startsWith("/api/")) return res.status(503).json({ error: "Сайт временно закрыт администратором. Для восстановления требуется вход администратора." });
